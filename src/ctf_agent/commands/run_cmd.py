@@ -25,6 +25,7 @@ def _handle_run(args) -> int:
             print_limit=args.print_limit,
             input_file=args.input_file,
             env_vars=env_vars,
+            cwd_subdir=getattr(args, "cwd", None),
         )
     else:
         result = run_tty(
@@ -36,6 +37,7 @@ def _handle_run(args) -> int:
             target=args.target,
             port=args.port,
             timeout=args.timeout,
+            cwd_subdir=getattr(args, "cwd", None),
         )
     return int(result.get("exit_code", 1))
 

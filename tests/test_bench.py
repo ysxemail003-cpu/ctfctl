@@ -290,3 +290,35 @@ def test_run_suite_parallel(tmp_path: Path):
     assert summary["total"] == 3
     assert summary["counts"]["SOLVED"] == 3
     assert summary["counts"]["FAILED"] == 0
+
+
+def test_start_target_server_isolated_across_concurrent_instances():
+    import concurrent.futures
+    import urllib.parse
+    import urllib.request
+
+    h1, p1, stop1 = bench_module.start_target_server("flag{header_one}", server="header")
+    h2, p2, stop2 = bench_module.start_target_server(
+        "flag{login_two}",
+        server="login",
+        creds={"username": "admin", "password": "secret"},
+    )
+    try:
+        def fetch_header() -> str:
+            with urllib.request.urlopen(f"http://{h1}:{p1}/", timeout=5) as resp:
+                return str(resp.headers["X-Bench-Flag"])
+
+        def fetch_login() -> str:
+            data = urllib.parse.urlencode({"user": "admin", "pass": "secret"}).encode()
+            req = urllib.request.Request(f"http://{h2}:{p2}/login", data=data, method="POST")
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                return str(resp.headers["X-Bench-Flag"])
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+            f_headers = [pool.submit(fetch_header) for _ in range(5)]
+            f_logins = [pool.submit(fetch_login) for _ in range(5)]
+            assert all(fut.result() == "flag{header_one}" for fut in f_headers)
+            assert all(fut.result() == "flag{login_two}" for fut in f_logins)
+    finally:
+        stop1()
+        stop2()

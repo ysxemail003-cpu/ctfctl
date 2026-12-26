@@ -12,10 +12,31 @@ from typing import Any
 from .errors import CTFError
 
 SLUG_RE = re.compile(r"[^a-z0-9._-]+")
-FLAG_PATTERNS = [
-    re.compile(r"(?i)\bflag\{[^}\r\n]{1,256}\}"),
-    re.compile(r"(?i)\bctf\{[^}\r\n]{1,256}\}"),
-]
+LOG_SEQ_FILENAME = ".seq"
+DEFAULT_FLAG_PATTERN = re.compile(
+    r"(?i)\b(?:flag|ctf|htb|picoctf|dasctf|sctf|hgame|nctf|qwb|rctf|actf|xctf|wctf)\{[^}\r\n]{1,256}\}"
+)
+FLAG_PATTERNS = [DEFAULT_FLAG_PATTERN]
+PLACEHOLDER_FLAG_BODIES = frozenset(
+    {
+        "...",
+        "example",
+        "your_flag_here",
+        "your-flag-here",
+        "placeholder",
+        "dummy",
+        "redacted",
+        "xxx",
+        "xxxx",
+        "flag_here",
+        "insert_flag",
+        "insert_flag_here",
+        "test_flag",
+        "sample",
+        "fake",
+        "todo",
+    }
+)
 
 
 def utcnow() -> str:
@@ -115,51 +136,115 @@ def next_id(path: Path, prefix: str, width: int = 6) -> str:
     return f"{prefix}-{highest + 1:0{width}d}"
 
 
-def next_log_id(log_dir: Path) -> str:
-    """Return the next LOG-* id for a challenge log directory.
+def _read_log_seq(log_dir: Path) -> int:
+    seq_path = log_dir / LOG_SEQ_FILENAME
+    if not seq_path.is_file():
+        return 0
+    try:
+        value = int(seq_path.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return 0
+    return value if value > 0 else 0
 
-    The id is derived from real on-disk metadata: the ``id`` field of existing
-    ``*.json`` metadata wins, with the legacy ``NNNNNN-<tag>.json`` filename
-    scheme as a fallback. Callers must hold the challenge runtime lock so the
-    scan-then-allocate step is atomic across processes.
-    """
+
+def _scan_highest_log_seq(log_dir: Path) -> int:
     highest = 0
     if log_dir.is_dir():
         for path in log_dir.iterdir():
-            if path.is_file():
-                if path.suffix == ".json":
-                    try:
-                        record = json.loads(path.read_text(encoding="utf-8"))
-                    except (OSError, json.JSONDecodeError):
-                        record = None
-                    if isinstance(record, dict):
-                        match = re.match(r"^LOG-(\d{6})$", str(record.get("id", "")))
-                        if match:
-                            highest = max(highest, int(match.group(1)))
-                match = re.match(r"^(\d{6})-", path.name)
-                if match:
-                    highest = max(highest, int(match.group(1)))
+            if not path.is_file():
+                continue
+            if path.suffix == ".json":
+                try:
+                    record = json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError):
+                    record = None
+                if isinstance(record, dict):
+                    match = re.match(r"^LOG-(\d{6})$", str(record.get("id", "")))
+                    if match:
+                        highest = max(highest, int(match.group(1)))
+            match = re.match(r"^(\d{6})-", path.name)
+            if match:
+                highest = max(highest, int(match.group(1)))
+    return highest
+
+
+def allocate_log_id(log_dir: Path) -> str:
+    """Atomically allocate and persist the next ``LOG-*`` id using ``logs/.seq``.
+
+    Callers must hold the challenge runtime lock. When ``.seq`` is absent or
+    corrupted, the sequence initializes from the highest existing on-disk log
+    (including ``.running`` placeholder files) so concurrent allocations never
+    collide.
+    """
+    log_dir.mkdir(parents=True, exist_ok=True)
+    current = _read_log_seq(log_dir)
+    if current <= 0:
+        current = _scan_highest_log_seq(log_dir)
+    next_seq = current + 1
+    atomic_write_text(log_dir / LOG_SEQ_FILENAME, f"{next_seq}\n")
+    return f"LOG-{next_seq:06d}"
+
+
+def next_log_id(log_dir: Path) -> str:
+    """Return the next ``LOG-*`` id without mutating ``logs/.seq`` (read-only).
+
+    Derived from both ``logs/.seq`` and real on-disk metadata/placeholders.
+    Callers that need collision-free allocation across lock-free subprocess
+    execution should call :func:`allocate_log_id` while holding the lock.
+    """
+    highest = max(_scan_highest_log_seq(log_dir), _read_log_seq(log_dir))
     return f"LOG-{highest + 1:06d}"
 
 
-def detect_flag(text: str, pattern: str | None = None) -> str | None:
+def is_placeholder_flag(value: str) -> bool:
+    """Return True when a flag-shaped string is an obvious documentation placeholder."""
+    text = str(value or "").strip()
+    start = text.find("{")
+    end = text.rfind("}")
+    if start == -1 or end <= start:
+        return False
+    inner = text[start + 1 : end].strip().lower()
+    if not inner or inner in PLACEHOLDER_FLAG_BODIES:
+        return True
+    if set(inner) <= {".", "*", "x", "?"}:
+        return True
+    return False
+
+
+def detect_flags(text: str, pattern: str | None = None, limit: int = 20) -> list[str]:
+    """Return unique flag-shaped matches in discovery order."""
+    if not text or limit <= 0:
+        return []
+    found: list[str] = []
+    seen: set[str] = set()
     if not pattern:
         for compiled in FLAG_PATTERNS:
-            match = compiled.search(text)
-            if match:
-                return match.group(0)
-        return None
+            for match in compiled.finditer(text):
+                value = match.group(0)
+                if value not in seen:
+                    seen.add(value)
+                    found.append(value)
+                    if len(found) >= limit:
+                        return found
+        return found
 
     try:
         regex = re.compile(pattern)
     except re.error as exc:
         raise CTFError(f"Invalid flag pattern: {exc}") from exc
-    match = regex.search(text)
-    if not match:
-        return None
-    if regex.groups:
-        return next((group for group in match.groups() if group is not None), None)
-    return match.group(0)
+    for match in regex.finditer(text):
+        value = next((group for group in match.groups() if group is not None), match.group(0)) if regex.groups else match.group(0)
+        if value and value not in seen:
+            seen.add(value)
+            found.append(value)
+            if len(found) >= limit:
+                return found
+    return found
+
+
+def detect_flag(text: str, pattern: str | None = None) -> str | None:
+    matches = detect_flags(text, pattern=pattern, limit=1)
+    return matches[0] if matches else None
 
 
 def display_bytes(data: bytes, limit: int) -> str:

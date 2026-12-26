@@ -51,6 +51,10 @@ def metadata_files(log_dir: Path) -> list[Path]:
     return sorted(path for path in log_dir.iterdir() if _METADATA_NAME_RE.match(path.name))
 
 
+def _is_running(metadata: dict[str, Any]) -> bool:
+    return str(metadata.get("status", "")).lower() == "running"
+
+
 def _summarize(metadata: dict[str, Any]) -> dict[str, Any]:
     return {field: metadata.get(field) for field in SUMMARY_FIELDS if field in metadata}
 
@@ -64,7 +68,7 @@ def build(log_dir: Path) -> dict[str, Any]:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             continue
-        if not isinstance(data, dict):
+        if not isinstance(data, dict) or _is_running(data):
             continue
         log_id = data.get("id")
         if isinstance(log_id, str) and log_id:
@@ -125,7 +129,10 @@ def update(log_dir: Path, metadata: dict[str, Any]) -> None:
 
     Loads the existing index (or builds once) and upserts a single entry so a
     burst of commands stays O(n) rather than forcing a full rebuild each time.
+    Running placeholder records are never indexed.
     """
+    if _is_running(metadata):
+        return
     log_dir.mkdir(parents=True, exist_ok=True)
     index = load(log_dir)
     if index is None:
@@ -154,7 +161,7 @@ def lookup_by_hash(log_dir: Path, command_hash: str) -> dict[str, Any] | None:
                 data = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError):
                 continue
-            if data.get("id") == log_id:
+            if isinstance(data, dict) and data.get("id") == log_id and not _is_running(data):
                 return data
     return None
 

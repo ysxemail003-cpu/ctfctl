@@ -17,7 +17,7 @@ dev:
 	$(PY) -m pip install -e ".[dev]"
 
 test:
-	if test -x $(PYTEST); then $(PYTEST); else python3 -m pytest; fi
+	$(PY) -m pytest
 
 lint:
 	$(RUFF) check src tests

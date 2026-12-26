@@ -1,4 +1,4 @@
-"""solve command handler (Phase B solve loop)."""
+"""solve command handler (Phase B/3 solve loop and racing)."""
 from __future__ import annotations
 
 from .. import backends as backends_module
@@ -15,8 +15,12 @@ def _handle_solve(args) -> int:
         backend=backend,
         max_rounds=args.max_rounds,
         max_actions=args.max_actions,
+        idle_limit=args.idle_limit,
         action_timeout=args.action_timeout,
         model_timeout=args.model_timeout,
+        flag_regex=args.flag_regex,
+        require_confirmation=args.require_confirmation,
+        auto_triage=not args.no_triage,
     )
     json_print(summary.to_dict())
     return 0 if summary.status == "SOLVED" else 1
@@ -35,8 +39,11 @@ def _handle_race(args) -> int:
         challenge_dir,
         backends,
         per_worker_rounds=args.rounds,
+        idle_limit=args.idle_limit,
         action_timeout=args.action_timeout,
         model_timeout=args.model_timeout,
+        flag_regex=args.flag_regex,
+        require_confirmation=args.require_confirmation,
     )
     json_print(record)
     return 0 if record["status"] == "SOLVED" else 1

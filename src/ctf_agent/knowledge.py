@@ -119,11 +119,41 @@ def list_entries(
     return entries
 
 
-def match_entries(challenge_dir: Path, category: str, limit: int = 3) -> list[dict[str, Any]]:
-    """Entries to inject into a solve round: same category, successful first."""
+_TOKEN_RE = re.compile(r"[a-z0-9_.-]{2,}")
+
+
+def _tokenize(text: str) -> set[str]:
+    return set(_TOKEN_RE.findall(str(text or "").lower()))
+
+
+def match_entries(
+    challenge_dir: Path,
+    category: str,
+    limit: int = 3,
+    query_terms: list[str] | str | None = None,
+) -> list[dict[str, Any]]:
+    """Entries to inject into a solve round: same category, relevance + successful first."""
     workspace = workspace_root(challenge_dir)
     entries = list_entries(workspace, category=category)
-    entries.sort(key=lambda item: (0 if str(item.get("outcome", "")) == "successful" else 1, str(item.get("created_at", ""))), reverse=False)
+    query_tokens: set[str] = set()
+    if isinstance(query_terms, str):
+        query_tokens = _tokenize(query_terms)
+    elif query_terms:
+        for term in query_terms:
+            query_tokens.update(_tokenize(str(term)))
+
+    def _rank(item: dict[str, Any]) -> tuple[int, int, str]:
+        outcome_rank = 0 if str(item.get("outcome", "")) == "successful" else 1
+        created = str(item.get("created_at", ""))
+        if not query_tokens:
+            return (0, outcome_rank, created)
+        haystack = _tokenize(
+            f"{item.get('technique', '')} {item.get('trigger', '')} {item.get('conclusion', '')}"
+        )
+        overlap = len(query_tokens & haystack)
+        return (-overlap, outcome_rank, created)
+
+    entries.sort(key=_rank)
     return entries[: max(1, int(limit))]
 
 

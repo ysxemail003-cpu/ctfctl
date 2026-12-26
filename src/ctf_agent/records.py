@@ -18,6 +18,7 @@ CommandMetadata = TypedDict(
         "command": list[str],
         "command_display": str,
         "command_hash": str,
+        "status": str,
         "cwd": str,
         "input_file": str | None,
         "started_at": str,

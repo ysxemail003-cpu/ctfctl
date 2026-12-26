@@ -17,12 +17,15 @@ solver loop itself is tested with a scripted/fake backend.
 """
 from __future__ import annotations
 
+import os
 import shutil
+import signal
 import subprocess
 import tempfile
+import threading
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from .errors import CTFError
 
@@ -35,6 +38,80 @@ class Backend(Protocol):
 
     def complete(self, prompt: str, timeout: float) -> str:
         ...
+
+
+class ToolCallingBackend(Protocol):
+    """Forward-looking interface for native tool-calling / persistent LLM APIs."""
+
+    name: str
+
+    def available(self) -> bool:
+        ...
+
+    def complete_turn(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        timeout: float = 300.0,
+    ) -> dict[str, Any]:
+        ...
+
+    def reset_session(self) -> None:
+        ...
+
+
+def _kill_process_group(proc: subprocess.Popen[str]) -> None:
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    try:
+        proc.wait(timeout=2.0)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        proc.wait()
+
+
+def _run_cancellable(
+    argv: list[str],
+    *,
+    timeout: float,
+    cwd: str | None,
+    cancel_event: Any,
+) -> tuple[int, str, str, bool]:
+    proc = subprocess.Popen(
+        argv,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        cwd=cwd,
+        start_new_session=True,
+    )
+    done = threading.Event()
+    cancelled = {"value": False}
+
+    def _watch() -> None:
+        while not done.is_set():
+            if cancel_event.is_set():
+                cancelled["value"] = True
+                _kill_process_group(proc)
+                return
+            done.wait(0.1)
+
+    watcher = threading.Thread(target=_watch, daemon=True)
+    watcher.start()
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+        return proc.returncode, stdout or "", stderr or "", cancelled["value"]
+    except subprocess.TimeoutExpired as exc:
+        _kill_process_group(proc)
+        raise CTFError(f"{argv[0]} timed out after {timeout:.0f}s") from exc
+    finally:
+        done.set()
+        watcher.join(timeout=1.0)
 
 
 @dataclass
@@ -61,42 +138,55 @@ class CliBackend:
             return ["gemini", "-p", prompt]
         raise CTFError(f"Unsupported backend: {self.name}")
 
-    def complete(self, prompt: str, timeout: float = 300.0) -> str:
+    def complete(self, prompt: str, timeout: float = 300.0, cancel_event: Any | None = None) -> str:
         if not self.available():
             raise CTFError(
                 f"Backend {self.name!r} requires the {self.binary!r} CLI, which is not on PATH."
             )
+        cwd_str = str(self.cwd) if self.cwd else None
         if self.name == "codex":
             with tempfile.TemporaryDirectory(prefix="ctf-agent-codex-") as tmp:
                 out_file = Path(tmp) / "last-message.txt"
                 argv = self._build_argv(prompt, out_file)
-                proc = subprocess.run(
-                    argv,
-                    capture_output=True,
-                    text=True,
-                    timeout=timeout,
-                    cwd=str(self.cwd) if self.cwd else None,
-                )
-                if proc.returncode != 0:
-                    raise CTFError(
-                        f"codex exec failed (rc={proc.returncode}): {(proc.stderr or '')[-600:]}"
+                if cancel_event is not None:
+                    rc, stdout, stderr, was_cancelled = _run_cancellable(
+                        argv, timeout=timeout, cwd=cwd_str, cancel_event=cancel_event
                     )
+                    if was_cancelled:
+                        raise CTFError("Backend call cancelled")
+                else:
+                    proc = subprocess.run(
+                        argv,
+                        capture_output=True,
+                        text=True,
+                        timeout=timeout,
+                        cwd=cwd_str,
+                    )
+                    rc, stdout, stderr = proc.returncode, proc.stdout or "", proc.stderr or ""
+                if rc != 0:
+                    raise CTFError(f"codex exec failed (rc={rc}): {stderr[-600:]}")
                 if out_file.is_file():
                     return out_file.read_text(encoding="utf-8", errors="replace").strip()
-                return (proc.stdout or "").strip()
+                return stdout.strip()
         argv = self._build_argv(prompt)
-        proc = subprocess.run(
-            argv,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            cwd=str(self.cwd) if self.cwd else None,
-        )
-        if proc.returncode != 0:
-            raise CTFError(
-                f"{self.binary} failed (rc={proc.returncode}): {(proc.stderr or '')[-600:]}"
+        if cancel_event is not None:
+            rc, stdout, stderr, was_cancelled = _run_cancellable(
+                argv, timeout=timeout, cwd=cwd_str, cancel_event=cancel_event
             )
-        return (proc.stdout or "").strip()
+            if was_cancelled:
+                raise CTFError("Backend call cancelled")
+        else:
+            proc = subprocess.run(
+                argv,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                cwd=cwd_str,
+            )
+            rc, stdout, stderr = proc.returncode, proc.stdout or "", proc.stderr or ""
+        if rc != 0:
+            raise CTFError(f"{self.binary} failed (rc={rc}): {stderr[-600:]}")
+        return stdout.strip()
 
 
 def available_backends() -> list[str]:

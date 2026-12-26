@@ -225,6 +225,32 @@ class ScopeStore:
             self.save(data)
         return projected
 
+    def reserve_concurrent(self) -> dict[str, Any]:
+        """Atomically reserve one concurrent execution slot under the runtime lock."""
+        with challenge_lock(self.challenge_dir, description="scope.reserve_concurrent"):
+            data = self.load()
+            usage = dict(USAGE_DEFAULTS)
+            usage.update(data.get("usage") or {})
+            projected = ensure_within_limits(
+                data.get("limits") or {}, usage, {"concurrent_commands": 1}
+            )
+            new_usage: dict[str, Any] = dict(projected)
+            new_usage["last_request_at"] = usage.get("last_request_at")
+            data["usage"] = new_usage
+            self.save(data)
+        return projected
+
+    def release_concurrent(self) -> dict[str, Any]:
+        """Atomically release one concurrent execution slot (clamped at zero)."""
+        with challenge_lock(self.challenge_dir, description="scope.release_concurrent"):
+            data = self.load()
+            usage = dict(USAGE_DEFAULTS)
+            usage.update(data.get("usage") or {})
+            usage["concurrent_commands"] = max(0, int(usage.get("concurrent_commands") or 0) - 1)
+            data["usage"] = usage
+            self.save(data)
+        return usage
+
     @staticmethod
     def _check_request_rate(limits: dict, usage: dict) -> None:
         rate = int(limits.get("request_rate_per_second") or 0)

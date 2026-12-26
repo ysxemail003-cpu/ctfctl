@@ -211,3 +211,49 @@ def test_run_command_respects_scope_output_limit(tmp_path: Path):
     assert meta["stdout_size"] <= 16
     assert meta["stdout_full_size"] >= 100
     assert meta["exit_code"] == 0
+
+
+def test_command_hash_ignores_unrelated_env_but_respects_explicit_env(tmp_path: Path, monkeypatch):
+    challenge = init_challenge(tmp_path, "demo", "env-cache", "misc", "AI_NATIVE", confirm_authorization=True)
+    monkeypatch.setenv("UNRELATED_NOISE_VAR", "alpha")
+    first = run_command(challenge, ["printf", "env\n"], "env", "test", quiet=True)
+    monkeypatch.setenv("UNRELATED_NOISE_VAR", "beta")
+    cached = run_command(challenge, ["printf", "env\n"], "env", "test", quiet=True)
+    assert cached.get("cache_hit") is True
+    assert cached["id"] == first["id"]
+
+    # Explicit env_vars must invalidate cache.
+    explicit = run_command(
+        challenge,
+        ["printf", "env\n"],
+        "env",
+        "test",
+        quiet=True,
+        env_vars={"TARGET_KEY": "1"},
+    )
+    assert explicit.get("cache_hit") is not True
+    assert explicit["id"] != first["id"]
+
+    # Cache-relevant prefix/whitelist key (PYTHONPATH) must invalidate cache.
+    monkeypatch.setenv("PYTHONPATH", "/tmp/some-extra-path")
+    py_changed = run_command(challenge, ["printf", "env\n"], "env", "test", quiet=True)
+    assert py_changed.get("cache_hit") is not True
+    assert py_changed["id"] not in {first["id"], explicit["id"]}
+
+
+def test_run_command_cwd_subdir_and_escape_rejection(tmp_path: Path):
+    from ctf_agent.errors import CTFError
+
+    challenge = init_challenge(tmp_path, "demo", "cwd", "misc", "AI_NATIVE", confirm_authorization=True)
+    sub = challenge / "work" / "sub"
+    sub.mkdir(parents=True, exist_ok=True)
+    meta = run_command(challenge, ["pwd"], "pwd-sub", "test", quiet=True, cwd_subdir="work/sub")
+    assert meta["exit_code"] == 0
+    assert meta["cwd"] == str(sub.resolve())
+    assert (challenge / meta["stdout_file"]).read_text(encoding="utf-8").strip() == str(sub.resolve())
+
+    with pytest.raises(CTFError):
+        run_command(challenge, ["pwd"], "pwd-escape", "test", quiet=True, cwd_subdir="../")
+
+    with pytest.raises(CTFError):
+        run_command(challenge, ["pwd"], "pwd-missing", "test", quiet=True, cwd_subdir="work/nope")

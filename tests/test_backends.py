@@ -88,3 +88,71 @@ def test_complete_raises_on_nonzero_exit(tmp_path, monkeypatch):
     backend = backends_module.CliBackend("claude", "claude", cwd=tmp_path)
     with pytest.raises(CTFError, match="failed"):
         backend.complete("prompt", timeout=10)
+
+
+def test_cli_backend_complete_with_cancel_event_success(tmp_path, monkeypatch):
+    import sys
+    import threading
+
+    monkeypatch.setattr(backends_module.shutil, "which", lambda name: sys.executable)
+
+    # claude stdout path
+    claude = backends_module.CliBackend("claude", "claude", cwd=tmp_path)
+    monkeypatch.setattr(
+        claude,
+        "_build_argv",
+        lambda prompt, out_file=None: [sys.executable, "-c", "print('claude-cancel-ok')"],
+    )
+    assert claude.complete("hi", timeout=5, cancel_event=threading.Event()) == "claude-cancel-ok"
+
+    # codex -o file path
+    codex = backends_module.CliBackend("codex", "codex", cwd=tmp_path)
+    monkeypatch.setattr(
+        codex,
+        "_build_argv",
+        lambda prompt, out_file=None: [
+            sys.executable,
+            "-c",
+            f"import pathlib; pathlib.Path({str(out_file)!r}).write_text('codex-cancel-ok')",
+        ],
+    )
+    assert codex.complete("hi", timeout=5, cancel_event=threading.Event()) == "codex-cancel-ok"
+
+
+def test_cli_backend_complete_preempted_by_cancel_event(tmp_path, monkeypatch):
+    import sys
+    import threading
+    import time
+
+    monkeypatch.setattr(backends_module.shutil, "which", lambda name: sys.executable)
+    backend = backends_module.CliBackend("claude", "claude", cwd=tmp_path)
+    monkeypatch.setattr(
+        backend,
+        "_build_argv",
+        lambda prompt, out_file=None: [sys.executable, "-c", "import time; time.sleep(15)"],
+    )
+    stop = threading.Event()
+    timer = threading.Timer(0.25, stop.set)
+    timer.start()
+    t0 = time.monotonic()
+    try:
+        with pytest.raises(CTFError, match="cancelled"):
+            backend.complete("hi", timeout=10, cancel_event=stop)
+    finally:
+        timer.cancel()
+    assert time.monotonic() - t0 < 2.5
+
+
+def test_cli_backend_complete_timeout_with_cancel_event(tmp_path, monkeypatch):
+    import sys
+    import threading
+
+    monkeypatch.setattr(backends_module.shutil, "which", lambda name: sys.executable)
+    backend = backends_module.CliBackend("claude", "claude", cwd=tmp_path)
+    monkeypatch.setattr(
+        backend,
+        "_build_argv",
+        lambda prompt, out_file=None: [sys.executable, "-c", "import time; time.sleep(15)"],
+    )
+    with pytest.raises(CTFError, match="timed out"):
+        backend.complete("hi", timeout=0.3, cancel_event=threading.Event())

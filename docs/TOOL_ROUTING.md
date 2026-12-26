@@ -26,6 +26,28 @@ Rows marked `ctfctl tool X` return a stable JSON summary and are logged/hashed/b
 | `sqlmap` read-only audit | `ctfctl tool sqlmap` | web | evidence-gated (`--evidence`/`--force`); level≤3 risk≤2 |
 | `ROPgadget` | `ctfctl tool rop` | pwn/rev | filtered by `--only`; capped gadget list |
 | `readelf --dyn-syms` imports | `ctfctl tool imports` | pwn/rev | UND symbols with versions |
+| Round-0 Auto-Triage | `ctfctl triage` | all | parallel zero-LLM recon card (`artifacts/triage/`) |
+| Playwright + Chromium (SPA/JS/XHR/storage) | `ctfctl tool browser` | web | optional `[browser]` extra; scope-guarded `context.route` |
+| Zero-dependency stdio MCP server | `ctfctl mcp` | all | pure stdlib JSON-RPC 2.0; 17 high-density tools (incl. PTY & RE) |
+| Persistent interactive PTY sessions | `ctfctl pty script` / MCP `ctf_pty_*` | pwn/crypto/misc | real PTY (`gdb`/`pwndbg`/`nc`/`sage`/`python3 -i`), ANSI strip, transcript LOG |
+| On-demand reverse engineering | `ctfctl tool rev <functions\|disasm\|decompile\|xrefs\|strings>` / MCP `ctf_rev` | rev/pwn | persistent Ghidra project + fast `r2`/`objdump`/`nm`/`strings` |
+
+## Native Agent MCP Quick Setup
+
+Connect any MCP-capable host (Claude Code, Codex, Gemini CLI) directly to `ctfctl` over stdio:
+
+```json
+{
+  "mcpServers": {
+    "ctfctl": {
+      "command": "/home/kali/ctf-agent/tools/ctfctl",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Use `ctfctl mcp --list-tools` to inspect exposed tool schemas.
 
 ## Universal file intake
 

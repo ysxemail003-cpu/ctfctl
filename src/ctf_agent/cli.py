@@ -74,6 +74,13 @@ def build_parser() -> argparse.ArgumentParser:
     add_challenge_dir(status)
     status.add_argument("--markdown", action="store_true")
 
+    # triage (Round-0 zero-LLM auto-triage)
+    triage = subparsers.add_parser("triage", help="Run zero-LLM parallel triage on original/ inputs and scoped web targets")
+    add_challenge_dir(triage)
+    triage.add_argument("--timeout", type=float, default=10.0)
+    triage.add_argument("--force", action="store_true", help="Ignore cached triage summary")
+    triage.add_argument("--markdown", action="store_true", help="Print a compact Markdown summary card")
+
     # scope
     scope = subparsers.add_parser("scope", help="Manage authorized target scope")
     add_challenge_dir(scope)
@@ -104,6 +111,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--quiet", action="store_true")
     run.add_argument("--print-limit", type=int, default=20000)
     run.add_argument("--input-file", type=Path)
+    run.add_argument("--cwd", help="Challenge-relative working directory (e.g. work/sub)")
     run.add_argument("--env", action="append", default=[], help="KEY=VALUE; repeatable")
     run.add_argument("command", nargs=argparse.REMAINDER, help="Command after --")
 
@@ -116,7 +124,25 @@ def build_parser() -> argparse.ArgumentParser:
     tty.add_argument("--target")
     tty.add_argument("--port", type=int)
     tty.add_argument("--timeout", type=float)
+    tty.add_argument("--cwd", help="Challenge-relative working directory (e.g. work/sub)")
     tty.add_argument("command", nargs=argparse.REMAINDER, help="Command after --")
+
+    # pty (persistent interactive PTY scripted execution)
+    pty_parser = subparsers.add_parser("pty", help="Persistent interactive PTY sessions")
+    pty_sub = pty_parser.add_subparsers(dest="pty_command", required=True)
+    pty_script = pty_sub.add_parser("script", help="Run open -> steps -> close over a real PTY")
+    add_challenge_dir(pty_script)
+    pty_script.add_argument("--tag", required=True)
+    pty_script.add_argument("--class", dest="classification", default="interactive")
+    pty_script.add_argument("--network", action="store_true")
+    pty_script.add_argument("--target")
+    pty_script.add_argument("--port", type=int)
+    pty_script.add_argument("--cwd", help="Challenge-relative working directory (e.g. work/sub)")
+    pty_script.add_argument("--step", action="append", default=[], help="JSON step object/array or @file; repeatable")
+    pty_script.add_argument("--wait-for", default=None, help="Initial prompt regex to wait for after open")
+    pty_script.add_argument("--timeout", type=float, default=5.0)
+    pty_script.add_argument("--keep-ansi", action="store_true", help="Do not strip ANSI escape sequences")
+    pty_script.add_argument("command", nargs=argparse.REMAINDER, help="Command after --")
 
     # tool
     tool = subparsers.add_parser("tool", help="Run a structured tool adapter")
@@ -239,6 +265,69 @@ def build_parser() -> argparse.ArgumentParser:
     add_challenge_dir(imports_tool)
     imports_tool.add_argument("binary", type=Path)
     imports_tool.add_argument("--timeout", type=float, default=60.0)
+
+    browser_tool = tool_sub.add_parser(
+        "browser",
+        help="Render a scoped URL with optional Playwright + Chromium (SPA/JS/XHR/storage)",
+    )
+    add_challenge_dir(browser_tool)
+    browser_tool.add_argument("url")
+    browser_tool.add_argument(
+        "--wait-until",
+        default="networkidle",
+        choices=["load", "domcontentloaded", "networkidle", "commit"],
+    )
+    browser_tool.add_argument("--wait-for", default=None, help="CSS selector to wait for after navigation")
+    browser_tool.add_argument("--eval", dest="eval_js", default=None, help="JavaScript expression/function to evaluate")
+    browser_tool.add_argument("--actions", default=None, help="JSON list of actions, or @path/to/actions.json")
+    browser_tool.add_argument("--header", action="append", default=[], help="Header as 'Name: Value'; repeatable")
+    browser_tool.add_argument("--screenshot", action="store_true", help="Save full-page screenshot under artifacts/browser/")
+    browser_tool.add_argument("--no-network", action="store_true", help="Skip capturing XHR/Fetch/document responses")
+    browser_tool.add_argument("--timeout", type=float, default=30.0)
+    browser_tool.add_argument("--tag", default=None)
+
+    rev_tool = tool_sub.add_parser("rev", help="On-demand reverse engineering queries (r2 / objdump / nm / strings / Ghidra)")
+    rev_sub = rev_tool.add_subparsers(dest="rev_command", required=True)
+    rev_funcs = rev_sub.add_parser("functions", help="List functions with optional regex filter")
+    add_challenge_dir(rev_funcs)
+    rev_funcs.add_argument("binary", type=Path)
+    rev_funcs.add_argument("--pattern", default=None)
+    rev_funcs.add_argument("--limit", type=int, default=100)
+    rev_funcs.add_argument("--backend", choices=["auto", "r2", "objdump", "ghidra"], default="auto")
+    rev_funcs.add_argument("--timeout", type=float, default=60.0)
+
+    rev_dis = rev_sub.add_parser("disasm", help="Disassemble one function or address window")
+    add_challenge_dir(rev_dis)
+    rev_dis.add_argument("binary", type=Path)
+    rev_dis.add_argument("target")
+    rev_dis.add_argument("--max-lines", type=int, default=200)
+    rev_dis.add_argument("--backend", choices=["auto", "r2", "objdump"], default="auto")
+    rev_dis.add_argument("--timeout", type=float, default=60.0)
+
+    rev_dec = rev_sub.add_parser("decompile", help="Decompile a single function (persistent Ghidra or r2 pseudo-C)")
+    add_challenge_dir(rev_dec)
+    rev_dec.add_argument("binary", type=Path)
+    rev_dec.add_argument("target")
+    rev_dec.add_argument("--backend", choices=["auto", "ghidra", "r2", "objdump"], default="auto")
+    rev_dec.add_argument("--timeout", type=float, default=300.0)
+
+    rev_xr = rev_sub.add_parser("xrefs", help="Query incoming and outgoing xrefs")
+    add_challenge_dir(rev_xr)
+    rev_xr.add_argument("binary", type=Path)
+    rev_xr.add_argument("target")
+    rev_xr.add_argument("--limit", type=int, default=100)
+    rev_xr.add_argument("--backend", choices=["auto", "r2", "ghidra"], default="auto")
+    rev_xr.add_argument("--timeout", type=float, default=120.0)
+
+    rev_str = rev_sub.add_parser("strings", help="Search strings with optional xrefs")
+    add_challenge_dir(rev_str)
+    rev_str.add_argument("binary", type=Path)
+    rev_str.add_argument("--pattern", default=None)
+    rev_str.add_argument("--min-len", type=int, default=4)
+    rev_str.add_argument("--limit", type=int, default=100)
+    rev_str.add_argument("--with-xrefs", action="store_true")
+    rev_str.add_argument("--backend", choices=["auto", "r2", "ghidra"], default="auto")
+    rev_str.add_argument("--timeout", type=float, default=60.0)
 
     # state
     state = subparsers.add_parser("state", help="Inspect or update canonical state")
@@ -374,10 +463,14 @@ def build_parser() -> argparse.ArgumentParser:
     solve = subparsers.add_parser("solve", help="Run the autonomous solve loop against the current challenge")
     add_challenge_dir(solve)
     solve.add_argument("--backend", choices=["auto", "codex", "claude", "gemini"], default="auto")
-    solve.add_argument("--max-rounds", type=int, default=8)
-    solve.add_argument("--max-actions", type=int, default=3)
+    solve.add_argument("--max-rounds", type=int, default=20)
+    solve.add_argument("--max-actions", type=int, default=5)
+    solve.add_argument("--idle-limit", type=int, default=4, help="Consecutive idle rounds before STUCK")
     solve.add_argument("--action-timeout", type=float, default=120.0)
     solve.add_argument("--model-timeout", type=float, default=300.0)
+    solve.add_argument("--flag-regex", default=None, help="Custom regex for event flag prefix/format")
+    solve.add_argument("--require-confirmation", action="store_true", help="Only treat explicit flag_candidate as SOLVED")
+    solve.add_argument("--no-triage", action="store_true", help="Skip Round-0 auto-triage before solving")
 
     # platform bridge
     platform = subparsers.add_parser("platform", help="CTF platform bridge (CTFd)")
@@ -407,8 +500,11 @@ def build_parser() -> argparse.ArgumentParser:
     add_challenge_dir(race)
     race.add_argument("--backends", default="auto", help="Comma-separated codex,claude,gemini, or auto")
     race.add_argument("--rounds", type=int, default=6, help="Per-backend max rounds")
+    race.add_argument("--idle-limit", type=int, default=4)
     race.add_argument("--action-timeout", type=float, default=120.0)
     race.add_argument("--model-timeout", type=float, default=300.0)
+    race.add_argument("--flag-regex", default=None)
+    race.add_argument("--require-confirmation", action="store_true")
 
     # knowledge ledger
     knowledge = subparsers.add_parser("knowledge", help="Cross-challenge knowledge ledger and review (Phase G)")
@@ -435,6 +531,11 @@ def build_parser() -> argparse.ArgumentParser:
     # sync agents
     sync = subparsers.add_parser("sync-agents", help="Generate Claude Code and Codex agent files")
     sync.add_argument("--install-codex", action="store_true", help="Also install skills into ~/.codex/skills")
+
+    # zero-dependency stdio MCP server
+    mcp = subparsers.add_parser("mcp", help="Run zero-dependency stdio JSON-RPC 2.0 MCP server")
+    add_challenge_dir(mcp)
+    mcp.add_argument("--list-tools", action="store_true", help="Print MCP tool schemas and exit")
 
     return parser
 

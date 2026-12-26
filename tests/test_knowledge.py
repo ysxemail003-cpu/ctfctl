@@ -145,3 +145,35 @@ def test_solver_prompt_injects_knowledge(tmp_path: Path):
     # ledger contains no flag-like content end to end
     raw = (tmp_path / "knowledge.jsonl").read_text().lower()
     assert "flag{" not in raw
+
+
+def test_match_entries_ranks_by_query_term_relevance(tmp_path: Path):
+    source = _challenge(tmp_path, "rev-rel")
+    log = _log(source)
+    knowledge_module.add_entry(
+        source,
+        category=CATEGORY,
+        technique="inspect elf plt got",
+        trigger="stripped pwn binary",
+        conclusion="check relro before overwriting got",
+        outcome="successful",
+        evidence_refs=[log],
+    )
+    knowledge_module.add_entry(
+        source,
+        category=CATEGORY,
+        technique="recover z3 constraints from checker",
+        trigger="upx packed crackme with z3 solver",
+        conclusion="extract branch equations into python",
+        outcome="successful",
+        evidence_refs=[log],
+    )
+    target = _challenge(tmp_path, "rev-rel-target")
+    ranked = knowledge_module.match_entries(
+        target,
+        CATEGORY,
+        limit=2,
+        query_terms=["crackme", "z3", "constraints"],
+    )
+    assert len(ranked) == 2
+    assert "z3" in ranked[0]["technique"]

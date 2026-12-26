@@ -792,3 +792,29 @@ Batch 1 完成前不启动 E（racing）、F（沙箱）、D 的自动领题，�
 
 - Phase A3/A4（web/pwn 辅助 adapter）→ Phase B 求解循环骨架 → Phase C 合成题集 + `ctfctl bench`。
 
+### 批次 2a（v0.6 第三阶段演进索引：快慢双挡位 Phase 0/1 + Playwright 提前交付）
+
+> 为避免文档双轨维护，本阶段按 **v3.1 定稿方案** 推进“高效直接却又能深度工作的 CTF 解题专家”路线：
+
+- **Phase 0（已完成/当前批次）**：修复 `bench.py` `_BenchTargetHandler` 类属性并发串台 Bug，改为每实例绑定 handler 子类 + `ThreadingHTTPServer`，并补多线程隔离测试。
+- **Phase 1（当前批次）**：
+  - 三段式拆锁并发（`logs/.seq` 原子单调序列号 + `.running` 占位元数据隔离 + `ScopeStore.reserve_concurrent`/`release_concurrent` + `command_hash` 环境变量白名单瘦身 + 受控 `cwd_subdir`）；
+  - 第 0 轮零 LLM `Auto-Triage`（`src/ctf_agent/triage.py` + `ctfctl triage`）；
+  - 零额外依赖 stdio JSON-RPC 2.0 MCP Server（`src/ctf_agent/mcp_server.py` + `ctfctl mcp`）。
+- **提前交付**：Playwright 无头浏览器适配器（`src/ctf_agent/adapters/browser.py` + `ctfctl tool browser` + MCP `ctf_browser`），放入 `optional-dependencies[browser]`，保持核心依赖仅 `PyYAML>=6.0`。
+- **后续待排期**：Phase 2（持久 PTY 会话 + 按需 Ghidra/`r2` 逆向）、Phase 3（`solver.py` 观察回传/工作记忆/防假阳性/竞速抢占）、Phase 4（`bwrap` 沙箱、领域增强、检索排序）。
+
+### 批次 2b（v0.6 Phase 2 深挡核心：持久 PTY 会话 + 按需逆向引擎）
+
+- **持久交互式 PTY 会话**：新增 `src/ctf_agent/pty_session.py`、`src/ctf_agent/commands/pty_cmd.py`（`ctfctl pty script`）及 MCP `ctf_pty_open/send/read/interrupt/close/list`，支持正则 `wait_for`、ANSI 脱敏、Ctrl-C 中断、三段式短锁与退出自动落盘 `.transcript` / `LOG-*`。
+- **按需逆向引擎**：新增 `tools/ghidra/QueryCTFAgent.java`、升级 `src/ctf_agent/adapters/ghidra.py`（持久化 `work/.ghidra_proj/<sha12>/` 项目复用 + 查询缓存 + 既有 `export()` 零 JVM 短路）、新增 `src/ctf_agent/adapters/rev.py`（`r2`/`objdump`/`nm`/`strings`/`ghidra` 统一入口，含 r2 target 白名单防注入）及 `ctfctl tool rev ...` / MCP `ctf_rev`。
+- **后续待排期**：Phase 3（`solver.py` 观察回传/工作记忆/防假阳性/竞速抢占）、Phase 4（`bwrap` 沙箱、领域增强、检索排序）。
+
+### 批次 2c（v0.6 Phase 3 自主求解器闭环与竞速抢占）
+
+- **统一 Flag 检出与防假阳性**：`src/ctf_agent/util.py` 扩展多赛事前缀并新增 `detect_flags()` / `is_placeholder_flag()`；`solver.py` 删除重复 `FLAG_RE`，支持 `--flag-regex` 与 `--require-confirmation`。
+- **观察回传、工作记忆与脚本原语**：`compose_round_prompt()` 注入 `AUTO-TRIAGE SUMMARY`、上一轮真实输出（头 800 + 尾 2200、`rc`/`duration_s`/`log_ids`/`output_ref`/`flag_hints`）、失败技法与 30 条工作记忆；新增 `write_file`（锁定 `work/`/`scripts/`，≤64 KB）、`read_slice`、`add_fact` 与顶层 `facts` 持久化。
+- **免 fork 直调 + 竞速隔离抢占**：`_execute_action()` 进程内 `quiet=True` 直调（线程安全，不污染 stdout）；`runner.run_command` 与 `backends.CliBackend.complete` 支持 `cancel_event` 抢占终止进程组；`race_solve` 隔离至 `work/<backend>/` 并在首胜后立即抢占其余 worker。
+- **知识相关性检索**：`knowledge.match_entries()` 支持基于 `query_terms` 词重叠相关性排序（零重型向量库依赖）；`backends.py` 预留 `ToolCallingBackend` Protocol。
+- **后续待排期**：Phase 4（可选 `bwrap` 沙箱、领域工具模板、本地外部难度验证集）。
+

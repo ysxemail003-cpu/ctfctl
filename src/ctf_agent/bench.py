@@ -26,7 +26,6 @@ from __future__ import annotations
 import http.server
 import json
 import shutil
-import socketserver
 import subprocess
 import sys
 import threading
@@ -180,10 +179,16 @@ def start_target_server(
     creds: dict[str, str] | None = None,
 ) -> tuple[str, int, Any]:
     """Start a local benchmark target server on 127.0.0.1; returns (host, port, stop)."""
-    _BenchTargetHandler.flag = flag
-    _BenchTargetHandler.mode = server if server in ("header", "login") else "header"
-    _BenchTargetHandler.creds = dict(creds or {})
-    httpd = socketserver.TCPServer(("127.0.0.1", 0), _BenchTargetHandler)
+    handler_cls = type(
+        "_BoundBenchTargetHandler",
+        (_BenchTargetHandler,),
+        {
+            "flag": flag,
+            "mode": server if server in ("header", "login") else "header",
+            "creds": dict(creds or {}),
+        },
+    )
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler_cls)
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
 

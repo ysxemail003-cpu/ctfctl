@@ -96,3 +96,33 @@ def test_ten_thousand_logs_cache_lookup_is_fast(tmp_path: Path):
 
     summaries = recent_summaries(log_dir, 5)
     assert summaries[0]["id"] == "LOG-009999"
+
+
+def test_running_placeholder_does_not_pollute_cache_or_index(tmp_path: Path):
+    from ctf_agent.logindex import update
+
+    challenge = _challenge(tmp_path, name="running-iso")
+    log_dir = challenge / "logs"
+    # Sidecar .running placeholder file must be ignored by metadata scan and index.
+    (log_dir / "000001-inflight.running").write_text(
+        json.dumps({"id": "LOG-000001", "tag": "inflight", "status": "running", "command_hash": "h-run"}),
+        encoding="utf-8",
+    )
+    # Even a .json file marked status="running" must never enter index or cache.
+    (log_dir / "000002-inflight.json").write_text(
+        json.dumps({"id": "LOG-000002", "tag": "inflight", "status": "running", "command_hash": "h-run2"}),
+        encoding="utf-8",
+    )
+    index = ensure_current(log_dir)
+    assert index["log_count"] == 0
+    assert lookup_by_hash(log_dir, "h-run") is None
+    assert lookup_by_hash(log_dir, "h-run2") is None
+
+    # Direct update() with running status must be a no-op.
+    update(log_dir, {"id": "LOG-000003", "tag": "x", "status": "running", "command_hash": "h-run3"})
+    assert lookup_by_hash(log_dir, "h-run3") is None
+
+    # allocate_log_id must still skip past the on-disk .running / .json sequence numbers.
+    from ctf_agent.util import allocate_log_id
+
+    assert allocate_log_id(log_dir) == "LOG-000003"

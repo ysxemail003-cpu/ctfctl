@@ -24,11 +24,13 @@ from typing import Any
 
 from ..errors import CTFError
 from ..runner import run_command
+from ..util import detect_flags
 
 _BINWALK_ENTRY = re.compile(r"^\s*(\d+)\s+0x[0-9A-Fa-f]+\s+(.*)$")
 _SLTPATH = re.compile(r"^Path\s*=\s*(.*)$")
 _SLTSIZE = re.compile(r"^Size\s*=\s*(\d+)$")
 _CAPINFO = re.compile(r"^\s*([^:]+?):\s+(.*)$")
+_VOL_PLUGIN_RE = re.compile(r"^[A-Za-z0-9._-]{2,80}$")
 _STDERR_TAIL = 1200
 _FINDING_MARK = ".."
 
@@ -307,4 +309,169 @@ def pcap_summary(challenge_dir: Path, path: Path, timeout: float = 120.0) -> dic
         "info": info,
         "protocols": protocols[:40],
         "logs": {"capinfos": cap_meta["id"], "tshark": phs_meta["id"]},
+    }
+
+
+def pcap_streams(
+    challenge_dir: Path,
+    path: Path,
+    *,
+    protocol: str = "tcp",
+    stream_index: int = 0,
+    export_http: bool = False,
+    timeout: float = 120.0,
+) -> dict[str, Any]:
+    """List TCP/UDP conversations, follow one stream, and optionally export HTTP objects."""
+    challenge_dir = challenge_dir.resolve()
+    _require_tool("tshark")
+    proto = str(protocol).strip().lower()
+    if proto not in {"tcp", "udp"}:
+        raise CTFError(f"Unsupported pcap stream protocol: {protocol!r}. Choose 'tcp' or 'udp'.")
+    if stream_index < 0:
+        raise CTFError("stream_index must be >= 0.")
+    source = _resolve_input(challenge_dir, path)
+
+    conv_meta = run_command(
+        challenge_dir,
+        ["tshark", "-r", str(source), "-q", "-z", f"conv,{proto}"],
+        f"tshark-conv-{proto}-{_safe_name(source)}",
+        "forensics-recon",
+        timeout=timeout,
+        quiet=True,
+    )
+    conversations = [
+        line.strip()
+        for line in _stdout(challenge_dir, conv_meta).splitlines()
+        if "<->" in line
+    ][:50]
+
+    follow_meta = run_command(
+        challenge_dir,
+        ["tshark", "-r", str(source), "-q", "-z", f"follow,{proto},ascii,{int(stream_index)}"],
+        f"tshark-follow-{proto}-{stream_index}-{_safe_name(source)}",
+        "forensics-recon",
+        timeout=timeout,
+        quiet=True,
+    )
+    stream_text = _stdout(challenge_dir, follow_meta)
+    preview = (
+        stream_text
+        if len(stream_text) <= 4000
+        else f"{stream_text[:1200]}\n... [omitted {len(stream_text) - 4000} chars] ...\n{stream_text[-2800:]}"
+    )
+    flag_hints = [
+        {"source": f"pcap:{proto}:stream-{stream_index}", "value": val}
+        for val in detect_flags(stream_text)
+    ]
+    logs = {"conversations": conv_meta["id"], "follow": follow_meta["id"]}
+    exported_files: list[str] = []
+    export_dir_rel: str | None = None
+    if export_http:
+        export_dir = challenge_dir / "work" / "extracted" / f"{_safe_name(source)}-http"
+        export_dir.mkdir(parents=True, exist_ok=True)
+        exp_meta = run_command(
+            challenge_dir,
+            ["tshark", "-r", str(source), "-q", "--export-objects", f"http,{export_dir}"],
+            f"tshark-export-http-{_safe_name(source)}",
+            "forensics-recon",
+            timeout=timeout,
+            quiet=True,
+        )
+        logs["export_http"] = exp_meta["id"]
+        export_dir_rel = str(export_dir.relative_to(challenge_dir))
+        exported_files = [
+            str(p.relative_to(challenge_dir))
+            for p in sorted(export_dir.rglob("*"))
+            if p.is_file()
+        ][:100]
+
+    return {
+        "schema_version": 1,
+        "tool": "tshark-streams",
+        "source": source.name,
+        "protocol": proto,
+        "stream_index": int(stream_index),
+        "conversation_count": len(conversations),
+        "conversations": conversations,
+        "stream_preview": preview,
+        "flag_hints": flag_hints,
+        "export_dir": export_dir_rel,
+        "exported_files": exported_files,
+        "logs": logs,
+    }
+
+
+def _find_volatility_cmd() -> list[str] | None:
+    for name in ("vol3", "volatility3", "vol"):
+        found = shutil.which(name)
+        if found:
+            return [found]
+    import importlib.util
+
+    if importlib.util.find_spec("volatility3") is not None:
+        import sys
+
+        return [sys.executable, "-m", "volatility3"]
+    return None
+
+
+def volatility_triage(
+    challenge_dir: Path,
+    image: Path,
+    *,
+    plugins: list[str] | None = None,
+    timeout: float = 180.0,
+) -> dict[str, Any]:
+    """Run read-only Volatility 3 triage plugins on a memory image."""
+    challenge_dir = challenge_dir.resolve()
+    source = _resolve_input(challenge_dir, image)
+    selected = list(plugins or ["windows.info", "windows.pslist", "windows.cmdline"])
+    for plugin in selected:
+        if not _VOL_PLUGIN_RE.match(str(plugin)):
+            raise CTFError(f"Invalid volatility plugin name: {plugin!r}")
+    vol_cmd = _find_volatility_cmd()
+    if vol_cmd is None:
+        raise CTFError("volatility3 is not installed (checked vol3, volatility3, vol, python -m volatility3).")
+
+    results: list[dict[str, Any]] = []
+    logs: dict[str, str] = {}
+    for plugin in selected:
+        meta = run_command(
+            challenge_dir,
+            [*vol_cmd, "-f", str(source), plugin],
+            f"vol-{plugin.replace('.', '-')}-{_safe_name(source)}",
+            "forensics-recon",
+            timeout=timeout,
+            quiet=True,
+        )
+        logs[plugin] = meta["id"]
+        rc = int(meta.get("exit_code", 1))
+        out_text = _stdout(challenge_dir, meta)
+        err_text = _stderr(challenge_dir, meta)
+        if rc != 0:
+            results.append(
+                {
+                    "plugin": plugin,
+                    "status": "error",
+                    "exit_code": rc,
+                    "error": (meta.get("error") or err_text.strip() or f"exit {rc}")[-_STDERR_TAIL:],
+                }
+            )
+        else:
+            results.append(
+                {
+                    "plugin": plugin,
+                    "status": "ok",
+                    "exit_code": 0,
+                    "output_preview": out_text[:3000],
+                }
+            )
+    overall = "ok" if any(item["status"] == "ok" for item in results) else "error"
+    return {
+        "schema_version": 1,
+        "tool": "volatility3",
+        "source": source.name,
+        "status": overall,
+        "results": results,
+        "logs": logs,
     }

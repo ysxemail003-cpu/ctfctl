@@ -110,6 +110,39 @@ def dispatch_tool(challenge_dir: Path, args: Any) -> Any:
         )
     if args.tool_command == "imports":
         return pwn_adapter.dyn_imports(challenge_dir, args.binary, args.timeout)
+    if args.tool_command == "cyclic":
+        return pwn_adapter.cyclic_pattern(challenge_dir, length=args.length, lookup=args.lookup, n=args.n)
+    if args.tool_command == "seccomp":
+        return pwn_adapter.seccomp_dump(challenge_dir, args.binary, args.timeout)
+    if args.tool_command == "one-gadget":
+        return pwn_adapter.one_gadgets(challenge_dir, args.libc, level=args.level, timeout=args.timeout)
+    if args.tool_command == "pwn-template":
+        return pwn_adapter.pwn_template(
+            challenge_dir,
+            args.binary,
+            target=args.target,
+            port=args.port,
+            output=args.output,
+        )
+    if args.tool_command == "crypto-env":
+        return crypto_adapter.crypto_env()
+    if args.tool_command == "pcap-streams":
+        return forensics_adapter.pcap_streams(
+            challenge_dir,
+            args.path,
+            protocol=args.protocol,
+            stream_index=args.stream,
+            export_http=args.export_http,
+            timeout=args.timeout,
+        )
+    if args.tool_command == "volatility":
+        plugins = list(args.plugin) if getattr(args, "plugin", None) else None
+        return forensics_adapter.volatility_triage(
+            challenge_dir,
+            args.image,
+            plugins=plugins,
+            timeout=args.timeout,
+        )
     if args.tool_command == "browser":
         headers = dict(parse_header(item) for item in args.header)
         actions = None

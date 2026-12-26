@@ -17,6 +17,7 @@ from . import logindex
 from .policy import PolicyError, resolve_inside
 from .redaction import collect_secrets, redact_text
 from .runtime_lock import challenge_lock
+from .sandbox import resolve_sandbox_mode, wrap_command
 from .scope import ScopeStore, ensure_network_command_safe, validate_network_command
 from .state import StateStore
 from .util import allocate_log_id, atomic_write_text, display_bytes, sha256_bytes, sha256_file, utcnow
@@ -95,14 +96,16 @@ def command_hash(
     target: str | None = None,
     port: int | None = None,
     timeout: float | None = None,
+    sandbox: str = "none",
 ) -> str:
     """Hash everything that can change a command's observable result.
 
     Only cache-relevant environment keys (whitelist/prefixes plus explicit
     ``env_vars``), input-file contents, and challenge-local files named by the
-    command are hashed, never logged. Network target/port and timeout are part
-    of the identity so a cached local result can never be presented as the result
-    for a different remote target or changed exploit script.
+    command are hashed, never logged. Network target/port, timeout, and sandbox
+    mode are part of the identity so a cached local result can never be
+    presented as the result for a different remote target, changed exploit
+    script, or different isolation level.
     """
     import hashlib
 
@@ -119,6 +122,7 @@ def command_hash(
             "target": target,
             "port": port,
             "timeout": timeout,
+            "sandbox": sandbox,
         },
         ensure_ascii=False,
         sort_keys=True,
@@ -196,6 +200,7 @@ def run_command(
     input_file: Path | None = None,
     env_vars: dict[str, str] | None = None,
     cwd_subdir: str | None = None,
+    sandbox: str = "none",
     cancel_event: Any | None = None,
 ) -> dict[str, Any]:
     """Run a command with complete logging using three-phase lock splitting.
@@ -234,6 +239,7 @@ def run_command(
 
         log_dir.mkdir(parents=True, exist_ok=True)
         tag = safe_tag(tag)
+        resolved_sandbox = resolve_sandbox_mode(sandbox)
         hash_value = command_hash(
             command,
             cwd,
@@ -243,6 +249,7 @@ def run_command(
             target=target,
             port=port,
             timeout=timeout,
+            sandbox=resolved_sandbox,
         )
         if not force:
             previous = existing_metadata(log_dir, hash_value)
@@ -286,6 +293,7 @@ def run_command(
                         "id": log_id,
                         "tag": tag,
                         "status": "running",
+                        "sandbox": resolved_sandbox,
                         "pid": os.getpid(),
                         "started_at": started,
                         "command": redacted_command,
@@ -308,10 +316,17 @@ def run_command(
     stdout = b""
     stderr = b""
     returncode = 1
+    exec_command, resolved_sandbox = wrap_command(
+        command,
+        mode=resolved_sandbox,
+        challenge_dir=challenge_dir,
+        cwd=cwd,
+        network=network,
+    )
     try:
         try:
             proc = subprocess.Popen(
-                command,
+                exec_command,
                 cwd=cwd,
                 stdin=subprocess.PIPE if stdin_data is not None else None,
                 stdout=subprocess.PIPE,
@@ -387,6 +402,7 @@ def run_command(
             "tag": tag,
             "class": classification,
             "status": "completed",
+            "sandbox": resolved_sandbox,
             "command": redacted_command,
             "command_display": shlex.join(redacted_command),
             "command_hash": hash_value,

@@ -177,3 +177,22 @@ def test_crack_hashcat_parses_pot_with_stubbed_runner(tmp_path: Path, monkeypatc
     assert result["status"] == "cracked"
     assert "password" in result["plaintexts"]
     assert result["logs"]["crack"] == "LOG-000099"
+
+
+def test_crypto_env_reports_modules_and_cli(tmp_path: Path, capsys):
+    import json
+
+    from ctf_agent.cli import main as cli_main
+
+    challenge = _challenge(tmp_path, "crypto-env")
+    env = crypto_adapter.crypto_env()
+    assert env["schema_version"] == 1
+    assert env["tool"] == "crypto-env"
+    assert set(env["python_modules"].keys()) == {"z3", "sympy", "Crypto", "gmpy2"}
+    assert "john" in env["cli_tools"]
+    assert isinstance(env["routing"], list)
+
+    rc = cli_main(["tool", "crypto-env", "-C", str(challenge)])
+    assert rc == 0
+    parsed = json.loads(capsys.readouterr().out)
+    assert parsed["tool"] == "crypto-env"

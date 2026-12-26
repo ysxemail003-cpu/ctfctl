@@ -37,6 +37,10 @@ def doctor(json_output: bool = False) -> dict[str, Any]:
         "tshark",
         "capinfos",
         "chromium",
+        "bwrap",
+        "docker",
+        "seccomp-tools",
+        "one_gadget",
     ]
     tool_status = {name: shutil.which(name) for name in tools}
     try:
@@ -52,8 +56,10 @@ def doctor(json_output: bool = False) -> dict[str, Any]:
     except Exception:
         pwn_status = False
     from ..adapters.browser import browser_status
+    from ..sandbox import sandbox_status
 
     pw_status = browser_status()
+    sb_status = sandbox_status()
     pw_label = (
         "OK"
         if pw_status.get("ready")
@@ -65,6 +71,7 @@ def doctor(json_output: bool = False) -> dict[str, Any]:
         "yaml": yaml_status,
         "pwntools": pwn_status,
         "playwright": pw_status,
+        "sandbox": sb_status,
         "tools": tool_status,
         "workspace": str(ROOT / "workspace"),
         "claude_agents": str(ROOT / ".claude" / "agents"),
@@ -78,6 +85,7 @@ def doctor(json_output: bool = False) -> dict[str, Any]:
         print(f"PyYAML: {'OK' if yaml_status else 'MISSING'}")
         print(f"Pwntools: {'OK' if pwn_status else 'MISSING'}")
         print(f"Playwright: {pw_label}" + (f" ({pw_status['reason']})" if pw_status.get("reason") else ""))
+        print(f"Sandbox: {sb_status['preferred'] or 'MISSING'}")
         for name, path in tool_status.items():
             print(f"{name:16} {'OK' if path else 'MISSING':7} {path or ''}")
     return result

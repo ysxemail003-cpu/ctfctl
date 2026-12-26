@@ -108,6 +108,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "timeout": {"type": "number"},
             "force": {"type": "boolean", "default": False},
             "cwd_subdir": {"type": "string"},
+            "sandbox": {"type": "string", "enum": ["none", "auto", "bwrap", "docker"], "default": "none"},
             "input_file": {"type": "string"},
             "env_vars": {"type": "object"},
         },
@@ -136,7 +137,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
     ),
     _tool_spec(
         "ctf_tool",
-        "Invoke a structured ctfctl tool adapter (file/elf/http/web-inventory/nmap/ghidra/hashid/crack/exif/binwalk/archive/zsteg/pcap/ffuf/sqlmap/rop/imports/browser).",
+        "Invoke a structured ctfctl tool adapter (file/elf/http/web-inventory/nmap/ghidra/hashid/crack/crypto-env/exif/binwalk/archive/zsteg/pcap/pcap-streams/volatility/ffuf/sqlmap/rop/imports/cyclic/seccomp/one-gadget/pwn-template/browser/rev).",
         {
             "tool": {"type": "string"},
             "args": {"type": "object", "default": {}},
@@ -387,6 +388,48 @@ def _dispatch_tool_adapter(challenge_dir: Path, tool_name: str, args: dict[str, 
         )
     if name == "imports":
         return pwn_adapter.dyn_imports(challenge_dir, Path(str(args["binary"])), float(args.get("timeout", 60.0)))
+    if name == "cyclic":
+        return pwn_adapter.cyclic_pattern(
+            challenge_dir,
+            length=int(args["length"]) if args.get("length") is not None else None,
+            lookup=str(args["lookup"]) if args.get("lookup") is not None else None,
+            n=int(args.get("n", 4)),
+        )
+    if name == "seccomp":
+        return pwn_adapter.seccomp_dump(challenge_dir, Path(str(args["binary"])), float(args.get("timeout", 30.0)))
+    if name == "one-gadget":
+        return pwn_adapter.one_gadgets(
+            challenge_dir,
+            Path(str(args["libc"])),
+            level=int(args.get("level", 0)),
+            timeout=float(args.get("timeout", 60.0)),
+        )
+    if name == "pwn-template":
+        return pwn_adapter.pwn_template(
+            challenge_dir,
+            Path(str(args["binary"])),
+            target=args.get("target"),
+            port=int(args["port"]) if args.get("port") is not None else None,
+            output=str(args.get("output", "work/exploit.py")),
+        )
+    if name == "crypto-env":
+        return crypto_adapter.crypto_env()
+    if name == "pcap-streams":
+        return forensics_adapter.pcap_streams(
+            challenge_dir,
+            Path(str(args["path"])),
+            protocol=str(args.get("protocol", "tcp")),
+            stream_index=int(args.get("stream", 0)),
+            export_http=bool(args.get("export_http", False)),
+            timeout=float(args.get("timeout", 120.0)),
+        )
+    if name == "volatility":
+        return forensics_adapter.volatility_triage(
+            challenge_dir,
+            Path(str(args["image"])),
+            plugins=list(args["plugins"]) if args.get("plugins") else None,
+            timeout=float(args.get("timeout", 180.0)),
+        )
     if name == "browser":
         return browser_adapter.browse(
             challenge_dir,
@@ -656,6 +699,7 @@ class MCPServer:
             input_file=input_file,
             env_vars=env_vars,
             cwd_subdir=args.get("cwd_subdir"),
+            sandbox=str(args.get("sandbox", "none")),
         )
         stdout_text = _read_text_file(challenge_dir / str(meta.get("stdout_file", "")))
         stderr_text = _read_text_file(challenge_dir / str(meta.get("stderr_file", "")))

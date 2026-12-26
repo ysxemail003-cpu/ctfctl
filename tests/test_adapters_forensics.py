@@ -211,3 +211,78 @@ def test_pcap_summary(tmp_path: Path):
     assert result["protocols"], "protocol hierarchy should list at least frame"
     assert result["logs"]["capinfos"].startswith("LOG-")
     assert result["logs"]["tshark"].startswith("LOG-")
+
+
+def test_pcap_streams_and_export_http(tmp_path: Path, monkeypatch):
+    challenge = _challenge(tmp_path, "fx-pcap-streams")
+    source = challenge / "work" / "cap.pcap"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_bytes(_pcap_bytes())
+
+    with pytest.raises(CTFError):
+        forensics_adapter.pcap_streams(challenge, source, protocol="icmp")
+    with pytest.raises(CTFError):
+        forensics_adapter.pcap_streams(challenge, source, stream_index=-1)
+
+    def fake_run(ch_dir: Path, argv: list[str], tag: str, *a, **kw):
+        out = ch_dir / "logs" / f"{tag}.stdout"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        joined = " ".join(argv)
+        if "conv,tcp" in joined:
+            out.write_text("10.0.0.1:1234 <-> 10.0.0.2:80  1 100 1 200\n", encoding="utf-8")
+        elif "follow,tcp" in joined:
+            out.write_text("GET /flag HTTP/1.1\n\nflag{pcap_stream_ok}\n", encoding="utf-8")
+        elif "--export-objects" in joined:
+            exp_arg = argv[argv.index("--export-objects") + 1]
+            exp_dir = Path(exp_arg.split(",", 1)[1])
+            (exp_dir / "secret.bin").write_bytes(b"exported")
+            out.write_text("", encoding="utf-8")
+        return {"id": "LOG-000020", "exit_code": 0, "stdout_file": f"logs/{tag}.stdout"}
+
+    monkeypatch.setattr(forensics_adapter.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(forensics_adapter, "run_command", fake_run)
+    res = forensics_adapter.pcap_streams(challenge, source, protocol="tcp", stream_index=0, export_http=True)
+    assert res["conversation_count"] == 1
+    assert any(h["value"] == "flag{pcap_stream_ok}" for h in res["flag_hints"])
+    assert any(p.endswith("secret.bin") for p in res["exported_files"])
+
+
+def test_volatility_triage_guards_and_error_handling(tmp_path: Path, monkeypatch):
+    challenge = _challenge(tmp_path, "fx-vol")
+    image = challenge / "work" / "mem.raw"
+    image.parent.mkdir(parents=True, exist_ok=True)
+    image.write_bytes(b"FAKE-MEM")
+
+    with pytest.raises(CTFError):
+        forensics_adapter.volatility_triage(challenge, image, plugins=["bad;id"])
+
+    monkeypatch.setattr(forensics_adapter, "_find_volatility_cmd", lambda: None)
+    with pytest.raises(CTFError, match="not installed"):
+        forensics_adapter.volatility_triage(challenge, image)
+
+    def fake_run_ok(ch_dir: Path, argv: list[str], tag: str, *a, **kw):
+        out = ch_dir / "logs" / f"{tag}.stdout"
+        err = ch_dir / "logs" / f"{tag}.stderr"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text("Volatility 3 Framework\nPID 4 System\n", encoding="utf-8")
+        err.write_text("", encoding="utf-8")
+        return {"id": "LOG-000030", "exit_code": 0, "stdout_file": f"logs/{tag}.stdout", "stderr_file": f"logs/{tag}.stderr"}
+
+    monkeypatch.setattr(forensics_adapter, "_find_volatility_cmd", lambda: ["/mock/vol3"])
+    monkeypatch.setattr(forensics_adapter, "run_command", fake_run_ok)
+    ok = forensics_adapter.volatility_triage(challenge, image, plugins=["windows.info"])
+    assert ok["status"] == "ok"
+    assert "System" in ok["results"][0]["output_preview"]
+
+    def fake_run_broken(ch_dir: Path, argv: list[str], tag: str, *a, **kw):
+        out = ch_dir / "logs" / f"{tag}.stdout"
+        err = ch_dir / "logs" / f"{tag}.stderr"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text("", encoding="utf-8")
+        err.write_text("bad interpreter: No such file or directory", encoding="utf-8")
+        return {"id": "LOG-000031", "exit_code": 127, "error": "command not found", "stdout_file": f"logs/{tag}.stdout", "stderr_file": f"logs/{tag}.stderr"}
+
+    monkeypatch.setattr(forensics_adapter, "run_command", fake_run_broken)
+    bad = forensics_adapter.volatility_triage(challenge, image, plugins=["windows.info"])
+    assert bad["status"] == "error"
+    assert bad["results"][0]["exit_code"] == 127

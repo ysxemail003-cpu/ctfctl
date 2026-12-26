@@ -112,6 +112,12 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--print-limit", type=int, default=20000)
     run.add_argument("--input-file", type=Path)
     run.add_argument("--cwd", help="Challenge-relative working directory (e.g. work/sub)")
+    run.add_argument(
+        "--sandbox",
+        choices=["none", "auto", "bwrap", "docker"],
+        default="none",
+        help="Optional isolation sandbox (read-only challenge dir, rw work/, net off unless --network)",
+    )
     run.add_argument("--env", action="append", default=[], help="KEY=VALUE; repeatable")
     run.add_argument("command", nargs=argparse.REMAINDER, help="Command after --")
 
@@ -265,6 +271,47 @@ def build_parser() -> argparse.ArgumentParser:
     add_challenge_dir(imports_tool)
     imports_tool.add_argument("binary", type=Path)
     imports_tool.add_argument("--timeout", type=float, default=60.0)
+
+    cyclic_tool = tool_sub.add_parser("cyclic", help="Generate a De Bruijn cyclic pattern or look up an offset")
+    add_challenge_dir(cyclic_tool)
+    cyclic_tool.add_argument("--length", type=int, default=None, help="Pattern length to generate")
+    cyclic_tool.add_argument("--lookup", default=None, help="ASCII or 0x... hex value to find offset for")
+    cyclic_tool.add_argument("-n", type=int, default=4, help="Subsequence width (2-8)")
+
+    seccomp_tool = tool_sub.add_parser("seccomp", help="Dump seccomp BPF rules via seccomp-tools")
+    add_challenge_dir(seccomp_tool)
+    seccomp_tool.add_argument("binary", type=Path)
+    seccomp_tool.add_argument("--timeout", type=float, default=30.0)
+
+    og_tool = tool_sub.add_parser("one-gadget", help="Find execve one-gadgets in a libc via one_gadget")
+    add_challenge_dir(og_tool)
+    og_tool.add_argument("libc", type=Path)
+    og_tool.add_argument("--level", type=int, default=0)
+    og_tool.add_argument("--timeout", type=float, default=60.0)
+
+    pt_tool = tool_sub.add_parser("pwn-template", help="Generate an executable pwntools exploit scaffold in work/ or scripts/")
+    add_challenge_dir(pt_tool)
+    pt_tool.add_argument("binary", type=Path)
+    pt_tool.add_argument("--target", default=None)
+    pt_tool.add_argument("--port", type=int, default=None)
+    pt_tool.add_argument("--output", default="work/exploit.py")
+
+    cenv_tool = tool_sub.add_parser("crypto-env", help="Probe available crypto Python libraries and CLI tools")
+    add_challenge_dir(cenv_tool)
+
+    pstr_tool = tool_sub.add_parser("pcap-streams", help="List TCP/UDP conversations, follow a stream, and optionally export HTTP objects")
+    add_challenge_dir(pstr_tool)
+    pstr_tool.add_argument("path", type=Path)
+    pstr_tool.add_argument("--protocol", choices=["tcp", "udp"], default="tcp")
+    pstr_tool.add_argument("--stream", type=int, default=0)
+    pstr_tool.add_argument("--export-http", action="store_true", help="Export HTTP objects to work/extracted/")
+    pstr_tool.add_argument("--timeout", type=float, default=120.0)
+
+    vol_tool = tool_sub.add_parser("volatility", help="Run read-only Volatility 3 triage plugins on a memory image")
+    add_challenge_dir(vol_tool)
+    vol_tool.add_argument("image", type=Path)
+    vol_tool.add_argument("--plugin", action="append", default=[], help="Volatility 3 plugin; repeatable")
+    vol_tool.add_argument("--timeout", type=float, default=180.0)
 
     browser_tool = tool_sub.add_parser(
         "browser",

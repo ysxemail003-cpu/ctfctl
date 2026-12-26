@@ -31,6 +31,14 @@ Rows marked `ctfctl tool X` return a stable JSON summary and are logged/hashed/b
 | Zero-dependency stdio MCP server | `ctfctl mcp` | all | pure stdlib JSON-RPC 2.0; 17 high-density tools (incl. PTY & RE) |
 | Persistent interactive PTY sessions | `ctfctl pty script` / MCP `ctf_pty_*` | pwn/crypto/misc | real PTY (`gdb`/`pwndbg`/`nc`/`sage`/`python3 -i`), ANSI strip, transcript LOG |
 | On-demand reverse engineering | `ctfctl tool rev <functions\|disasm\|decompile\|xrefs\|strings>` / MCP `ctf_rev` | rev/pwn | persistent Ghidra project + fast `r2`/`objdump`/`nm`/`strings` |
+| Optional execution sandbox | `ctfctl run --sandbox <none\|auto\|bwrap\|docker>` | pwn/rev/misc | ro challenge dir, rw `work/`, net off unless `--network` |
+| De Bruijn cyclic pattern / lookup | `ctfctl tool cyclic` | pwn | pure stdlib generator + ASCII/`0x` hex offset lookup |
+| `seccomp-tools` BPF dump | `ctfctl tool seccomp` | pwn | structured syscall/action summary |
+| `one_gadget` libc offsets | `ctfctl tool one-gadget` | pwn | offset + constraints parser |
+| Pwntools exploit scaffold | `ctfctl tool pwn-template` | pwn | executable template locked to `work/` or `scripts/` |
+| Crypto solver env probe | `ctfctl tool crypto-env` | crypto | probes `z3`/`sympy`/`Crypto`/`gmpy2`/`sage`/`john`/`hashcat` |
+| PCAP streams & HTTP object export | `ctfctl tool pcap-streams` | forensics | `tshark` conversations, follow stream, `flag_hints`, export to `work/extracted/` |
+| Volatility 3 memory triage | `ctfctl tool volatility` | forensics | plugin allowlist validation; graceful missing/broken-shim error |
 
 ## Native Agent MCP Quick Setup
 

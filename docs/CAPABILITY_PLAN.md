@@ -818,3 +818,13 @@ Batch 1 完成前不启动 E（racing）、F（沙箱）、D 的自动领题，�
 - **知识相关性检索**：`knowledge.match_entries()` 支持基于 `query_terms` 词重叠相关性排序（零重型向量库依赖）；`backends.py` 预留 `ToolCallingBackend` Protocol。
 - **后续待排期**：Phase 4（可选 `bwrap` 沙箱、领域工具模板、本地外部难度验证集）。
 
+### 批次 2d（v0.6 Phase 4 可选沙箱与深度武器库）
+
+- **可选隔离沙箱**：新增 `src/ctf_agent/sandbox.py`（`none`/`auto`/`bwrap`/`docker`），挑战目录只读挂载、仅 `work/` 可写、默认断网、缺失工具拒绝静默降级；已接线 `runner.py`（`sandbox` 纳入 `command_hash` 缓存身份）、`ctfctl run --sandbox`、`doctor` 及 MCP `ctf_run`。
+- **Pwn / Crypto / Forensics 深度补强**：
+  - `adapters/pwn.py`：`cyclic_pattern`（纯 stdlib De Bruijn）、`seccomp_dump`、`one_gadgets`、`pwn_template`（锁定 `work/`/`scripts/`）；
+  - `adapters/crypto.py`：`crypto_env`（探测 `z3`/`sympy`/`Crypto`/`gmpy2`/`sage` 与路由建议）；
+  - `adapters/forensics.py`：`pcap_streams`（会话、follow stream、`flag_hints`、HTTP 对象导出至 `work/extracted/`）、`volatility_triage`（插件白名单防注入 + 破损 shim 清晰报错）。
+- **已全部接线** `ctfctl tool ...`、MCP `ctf_tool` 与 `docs/TOOL_ROUTING.md`。
+- **本机备注**：`bwrap` / `docker` / `seccomp-tools` / `one_gadget` / `z3` / `sympy` / `Crypto` / `pwn` 均已就绪；`~/.local/bin/vol` 为旧的失效 pipx shim（解释器路径缺失），adapter 会如实返回 `status="error"` 并附 stderr 详情。
+

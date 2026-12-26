@@ -332,3 +332,32 @@ def crack_hash(
     if show_meta:
         result["logs"]["show"] = show_meta["id"]
     return result
+
+
+def crypto_env() -> dict[str, Any]:
+    """Probe available Python math/crypto libraries and CLI tools for routing."""
+    import importlib.util
+
+    py_modules = {}
+    for mod in ("z3", "sympy", "Crypto", "gmpy2"):
+        py_modules[mod] = importlib.util.find_spec(mod) is not None
+    cli_tools = {name: shutil.which(name) for name in ("sage", "john", "hashcat", "openssl", "hashid")}
+
+    routing: list[str] = []
+    if py_modules["z3"]:
+        routing.append("SMT/bit-vector/constraint cracking -> python3 + z3-solver")
+    if py_modules["sympy"]:
+        routing.append("Number theory/CRT/modular equations -> python3 + sympy")
+    if py_modules["Crypto"]:
+        routing.append("RSA/AES/ECC primitives -> python3 + PyCryptodome")
+    if cli_tools["sage"]:
+        routing.append("Lattices/LLL/Coppersmith/elliptic curves -> sage")
+    if cli_tools["john"] or cli_tools["hashcat"]:
+        routing.append("Password/raw hashes -> ctfctl tool hashid -> ctfctl tool crack")
+    return {
+        "schema_version": 1,
+        "tool": "crypto-env",
+        "python_modules": py_modules,
+        "cli_tools": cli_tools,
+        "routing": routing,
+    }

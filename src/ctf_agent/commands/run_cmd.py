@@ -26,6 +26,7 @@ def _handle_run(args) -> int:
             input_file=args.input_file,
             env_vars=env_vars,
             cwd_subdir=getattr(args, "cwd", None),
+            sandbox=getattr(args, "sandbox", "none"),
         )
     else:
         result = run_tty(
